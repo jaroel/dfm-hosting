@@ -219,21 +219,24 @@ write_files:
           upstream sbdgsite {
             server 127.0.0.1:3003;
           }
+
           server {
             listen 80;
             listen [::]:80;
-            server_name sbdg.toffe.site;
+            server_name www.sbdg.eu sbdg.eu;
             location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
-            location / { return 301 https://sbdg.toffe.site$request_uri; }
+            location / { return 301 https://www.sbdg.eu$request_uri; }
           }
 
           server {
             listen 443 ssl;
             listen [::]:443 ssl;
             http2 on;
-            server_name sbdg.toffe.site;
-            ssl_certificate /etc/letsencrypt/live/sbdg.toffe.site/fullchain.pem;
-            ssl_certificate_key /etc/letsencrypt/live/sbdg.toffe.site/privkey.pem;
+            server_name www.sbdg.eu sbdg.eu;
+            ssl_certificate /etc/letsencrypt/live/www.sbdg.eu/fullchain.pem;
+            ssl_certificate_key /etc/letsencrypt/live/www.sbdg.eu/privkey.pem;
+
+            if ($host != "www.sbdg.eu") { return 301 https://www.sbdg.eu$request_uri; }
 
             location / {
               proxy_pass http://sbdgsite;
