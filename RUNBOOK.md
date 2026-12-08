@@ -120,6 +120,33 @@ ssh admin@web1.jaroel.nl sudo podman exec systemd-nginx nginx -t
 ssh admin@web1.jaroel.nl sudo podman exec systemd-nginx nginx -s reload
 ```
 
+### In-place edit requirement
+
+The unit bind-mounts this single file
+(`Volume=/etc/nginx/nginx.conf:/etc/nginx/nginx.conf:z,ro`), and a single-file
+bind mount pins the **inode**. Anything that replaces the file (`install`, `mv`,
+an editor that writes a temp file and renames) leaves the running container
+attached to the old inode. Symptoms, all with exit code 0:
+
+- `nginx -t` inside the container tests the **old** config and passes.
+- `nginx -s reload` reloads the **old** config; headers and locations do not change.
+
+So pick one:
+
+- Overwrite in place (`sudo cp`, `sudo tee`, `vi`) — inode preserved, `nginx -t`
+  then `nginx -s reload` is correct; or
+- Replace the file freely, but finish with `sudo systemctl restart nginx`; a new
+  container gets a fresh mount of the current inode. Restart is required anyway
+  when `listen` lines change (e.g. adding QUIC sockets).
+
+Verify the container reads what you think it does:
+
+```sh
+stat -c %i /etc/nginx/nginx.conf                        # host
+sudo podman exec systemd-nginx stat -c %i /etc/nginx/nginx.conf
+sudo podman exec systemd-nginx grep -c immutable /etc/nginx/nginx.conf
+```
+
 `/static/` is proxied to the app (WhiteNoise, includes its own cache headers).
 `/media/images/` is served straight from the mounted media dir with a one-year
 immutable cache; every other `/media/` path is denied on purpose — documents go
