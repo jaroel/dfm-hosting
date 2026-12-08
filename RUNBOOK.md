@@ -37,13 +37,28 @@ Renewal: `certbot-renew.timer` (see `cloud-init.yaml`), then reload nginx.
 Built on the dev machine, shipped as an image, restarted by systemd:
 
 ```sh
-./deploy.sh            # in the wagtail repo: checks, build, push, restart, smoke
-ssh admin@web1.jaroel.nl sudo systemctl restart sbdgsite
+./deploy.sh            # in the wagtail repo: checks, build, push, migrate, restart, smoke
 ```
 
-The container runs `manage.py migrate --noinput` on start, before gunicorn, so
-pending migrations apply automatically. `docker save | podman load` is slow and
-causes a short restart window; there is no staged rollout.
+Migrations are not part of the container start command. `deploy.sh` runs
+`manage.py migrate --noinput` in a throwaway container of the freshly loaded
+image before the old container is replaced, so a failed migration leaves the
+running site untouched. For a restart outside `deploy.sh`, run them by hand
+first (same volumes, same image):
+
+```sh
+sudo podman run --rm --network sbdg.network \
+    -e SECRET_KEY="$(sudo podman exec sbdgsite printenv SECRET_KEY)" \
+    -v /srv/containers/sbdgsite/db:/app/src/db:z \
+    -v /srv/containers/sbdgsite/media:/app/src/media:z \
+    "$(sudo podman images --format '{{.Repository}}:{{.Tag}}' | grep -m1 sbdgsite:latest)" \
+    uv run manage.py migrate --noinput
+```
+
+`AutoUpdate=local` is deliberately not set on the unit: it would restart onto a
+new image without migrating. `deploy.sh` is the single deploy path.
+`docker save | podman load` is slow and causes a short restart window; there is
+no staged rollout.
 
 Rollback: `podman load` replaces the `sbdgsite:latest` tag, so the previous
 image is only reachable by digest. Find it and start it manually:

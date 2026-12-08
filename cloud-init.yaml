@@ -336,7 +336,7 @@ write_files:
       [Container]
       Image=docker.io/sbdgsite:latest
       Network=sbdg.network
-      AutoUpdate=local
+      # No AutoUpdate: deploys must migrate before restart (see RUNBOOK.md).
       Exec=
       PublishPort=127.0.0.1:3003:8000
       ReadOnly=true
