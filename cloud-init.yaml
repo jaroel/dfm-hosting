@@ -255,10 +255,12 @@ write_files:
               add_header Strict-Transport-Security "max-age=63072000" always;
             }
 
-            # Original images and other media keep mutable names.
+            # Everything else under /media/ is unlinked: documents go through the
+            # Wagtail serve view (permissions, Content-Disposition, ETag) and
+            # original images are never referenced. Default-deny keeps both
+            # unreachable, including any future private collection.
             location /media/ {
-              root /srv/containers/sbdgsite/;
-              expires 7d;
+              return 404;
             }
           }
       }
