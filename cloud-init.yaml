@@ -9,27 +9,8 @@ timezone: Europe/Amsterdam
 packages:
   - vim
   - podman
-  - nftables
 
 write_files:
-  - path: /etc/sysconfig/nftables.conf
-    owner: root:root
-    permissions: "0644"
-    content: |
-      table inet filter {
-        chain input {
-          type filter hook input priority 0;
-          policy accept;
-
-          ct state established,related accept
-          iif lo accept
-
-          tcp dport { 22, 80, 443 } accept
-          ip protocol icmp accept
-          ip6 nexthdr icmpv6 accept
-        }
-      }
-
   - path: /etc/containers/networks/podman.json
     owner: root:root
     permissions: "0644"
@@ -104,6 +85,9 @@ write_files:
           server {
               listen 443 ssl default_server;
               listen [::]:443 ssl default_server;
+              listen 443 quic reuseport default_server;
+              listen [::]:443 quic reuseport default_server;
+              http3 on;
               server_name _;
               ssl_reject_handshake on;
               return 404;
@@ -119,7 +103,12 @@ write_files:
           server {
             listen 443 ssl;
             listen [::]:443 ssl;
+            listen 443 quic;
+            listen [::]:443 quic;
             http2 on;
+            http3 on;
+            add_header Alt-Svc 'h3=":443"; ma=86400' always;
+            add_header Strict-Transport-Security "max-age=63072000" always;
             server_name "stream.dinxperfm.nl";
             ssl_certificate /etc/letsencrypt/live/$host/fullchain.pem;
             ssl_certificate_key /etc/letsencrypt/live/$host/privkey.pem;
@@ -148,6 +137,8 @@ write_files:
 
           upstream dfmsite {
               server 127.0.0.1:3001;
+              keepalive 16;
+              keepalive_timeout 15s;
           }
 
           server {
@@ -160,7 +151,12 @@ write_files:
           server {
             listen 443 ssl;
             listen [::]:443 ssl;
+            listen 443 quic;
+            listen [::]:443 quic;
             http2 on;
+            http3 on;
+            add_header Alt-Svc 'h3=":443"; ma=86400' always;
+            add_header Strict-Transport-Security "max-age=63072000" always;
             server_name www.dinxperfm.nl dinxperfm.nl;
             ssl_certificate /etc/letsencrypt/live/$host/fullchain.pem;
             ssl_certificate_key /etc/letsencrypt/live/$host/privkey.pem;
@@ -176,6 +172,8 @@ write_files:
 
             location / {
               proxy_pass http://dfmsite;
+              proxy_http_version 1.1;
+              proxy_set_header Connection "";
               proxy_set_header Host $host;
               proxy_set_header X-Real-IP $remote_addr;
             }
@@ -184,6 +182,8 @@ write_files:
 
           upstream jaroelsite {
               server 127.0.0.1:3002;
+              keepalive 16;
+              keepalive_timeout 15s;
           }
 
           server {
@@ -196,7 +196,12 @@ write_files:
           server {
               listen 443 ssl;
               listen [::]:443 ssl;
+              listen 443 quic;
+              listen [::]:443 quic;
               http2 on;
+              http3 on;
+              add_header Alt-Svc 'h3=":443"; ma=86400' always;
+              add_header Strict-Transport-Security "max-age=63072000" always;
               server_name www.jaroel.nl jaroel.nl www.roelbruggink.nl roelbruggink.nl;
               ssl_certificate /etc/letsencrypt/live/$host/fullchain.pem;
               ssl_certificate_key /etc/letsencrypt/live/$host/privkey.pem;
@@ -211,6 +216,8 @@ write_files:
 
               location / {
             proxy_pass http://jaroelsite;
+                  proxy_http_version 1.1;
+                  proxy_set_header Connection "";
                   proxy_set_header Host $host;
                   proxy_set_header X-Real-IP $remote_addr;
               }
@@ -218,6 +225,8 @@ write_files:
 
           upstream sbdgsite {
             server 127.0.0.1:3003;
+            keepalive 16;
+            keepalive_timeout 15s;
           }
 
           server {
@@ -231,7 +240,12 @@ write_files:
           server {
             listen 443 ssl;
             listen [::]:443 ssl;
+            listen 443 quic;
+            listen [::]:443 quic;
             http2 on;
+            http3 on;
+            add_header Alt-Svc 'h3=":443"; ma=86400' always;
+            add_header Strict-Transport-Security "max-age=63072000" always;
             server_name www.sbdg.eu sbdg.eu;
             ssl_certificate /etc/letsencrypt/live/www.sbdg.eu/fullchain.pem;
             ssl_certificate_key /etc/letsencrypt/live/www.sbdg.eu/privkey.pem;
@@ -240,6 +254,8 @@ write_files:
 
             location / {
               proxy_pass http://sbdgsite;
+              proxy_http_version 1.1;
+              proxy_set_header Connection "";
               proxy_set_header Host $host;
               proxy_set_header X-Real-IP $remote_addr;
               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -418,8 +434,6 @@ write_files:
         -v /var/www/letsencrypt:/var/www/letsencrypt:z \
         certbot/certbot renew
 runcmd:
-  - systemctl enable nftables
-  - systemctl start nftables
   - mkdir -p /etc/letsencrypt/{live,archive} -p /var/lib/letsencrypt -p /var/www/letsencrypt/.well-known/acme-challenge
   - mkdir -p /srv/containers/sbdgsite/{media,db}
   - mkdir -p /srv/containers/sbdgredis/data/
