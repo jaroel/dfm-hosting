@@ -247,10 +247,18 @@ write_files:
             }
 
             # /static is served by whitenoise (incl headers)
+
+            # Rendition file names carry a hash of their content.
+            location /media/images/ {
+              root /srv/containers/sbdgsite/;
+              add_header Cache-Control "public, max-age=31536000, immutable";
+              add_header Strict-Transport-Security "max-age=63072000" always;
+            }
+
+            # Original images and other media keep mutable names.
             location /media/ {
               root /srv/containers/sbdgsite/;
-              expires 30d;
-              add_header Cache-Control "public, max-age=2592000";
+              expires 7d;
             }
           }
       }
