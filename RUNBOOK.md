@@ -109,42 +109,65 @@ sudo podman exec sbdgsite printenv SECRET_KEY | wc -c   # expect > 50
 
 ## Nginx
 
-Config lives in `cloud-init.yaml` (the `nginx.conf` write_files entry). To change
-it:
+Config lives on the host at `/etc/nginx-conf/nginx.conf` (`cloud-init.yaml`
+writes it there). The unit bind-mounts the **directory**
+`/etc/nginx-conf` and starts nginx with `-c /etc/nginx-conf/nginx.conf`. The
+image's own `/etc/nginx` is untouched, so `mime.types`, `modules` and `conf.d`
+still come from the image.
+
+To change it:
 
 ```sh
 # edit cloud-init.yaml, then copy the rendered nginx.conf to the host
 scp rendered-nginx.conf admin@web1.jaroel.nl:/tmp/nginx.conf
-ssh admin@web1.jaroel.nl sudo cp /tmp/nginx.conf /etc/nginx/nginx.conf
-ssh admin@web1.jaroel.nl sudo podman exec systemd-nginx nginx -t
-ssh admin@web1.jaroel.nl sudo podman exec systemd-nginx nginx -s reload
+ssh admin@web1.jaroel.nl sudo cp /tmp/nginx.conf /etc/nginx-conf/nginx.conf
+ssh admin@web1.jaroel.nl sudo systemctl reload nginx
 ```
 
-### In-place edit requirement
+`systemctl reload` first runs `nginx -t -c /etc/nginx-conf/nginx.conf`; a bad
+config aborts the reload and the old workers keep serving. Overwriting in place
+with `cp` keeps the mount's SELinux label. If the file is instead replaced
+(`mv`, `install`, an editor that renames a temp file), finish with `sudo
+systemctl restart nginx`: a fresh container re-applies the `:z` label at start.
+Restart is required anyway when `listen` lines change (e.g. adding QUIC
+sockets).
 
-The unit bind-mounts this single file
-(`Volume=/etc/nginx/nginx.conf:/etc/nginx/nginx.conf:z,ro`), and a single-file
-bind mount pins the **inode**. Anything that replaces the file (`install`, `mv`,
-an editor that writes a temp file and renames) leaves the running container
-attached to the old inode. Symptoms, all with exit code 0:
-
-- `nginx -t` inside the container tests the **old** config and passes.
-- `nginx -s reload` reloads the **old** config; headers and locations do not change.
-
-So pick one:
-
-- Overwrite in place (`sudo cp`, `sudo tee`, `vi`) — inode preserved, `nginx -t`
-  then `nginx -s reload` is correct; or
-- Replace the file freely, but finish with `sudo systemctl restart nginx`; a new
-  container gets a fresh mount of the current inode. Restart is required anyway
-  when `listen` lines change (e.g. adding QUIC sockets).
-
-Verify the container reads what you think it does:
+Always pass `-c` when testing by hand. The bare path is the image's default
+config and can test green while the live config is broken:
 
 ```sh
-stat -c %i /etc/nginx/nginx.conf                        # host
-sudo podman exec systemd-nginx stat -c %i /etc/nginx/nginx.conf
-sudo podman exec systemd-nginx grep -c immutable /etc/nginx/nginx.conf
+sudo podman exec systemd-nginx nginx -t -c /etc/nginx-conf/nginx.conf
+sudo podman exec systemd-nginx nginx -T -c /etc/nginx-conf/nginx.conf | head -20
+```
+
+Verify the container reads the current file:
+
+```sh
+sha256sum /etc/nginx-conf/nginx.conf
+sudo podman exec systemd-nginx sha256sum /etc/nginx-conf/nginx.conf
+```
+
+### Moving an existing host to the mounted directory
+
+One-time, on hosts provisioned before the directory mount:
+
+```sh
+sudo mkdir -p /etc/nginx-conf
+sudo cp /etc/nginx/nginx.conf /etc/nginx-conf/nginx.conf
+sudo chmod 0644 /etc/nginx-conf/nginx.conf
+
+# validate the new path/mount before the running service depends on it
+sudo podman run --rm \
+  -v /etc/nginx-conf:/etc/nginx-conf:z,ro \
+  -v /etc/letsencrypt:/etc/letsencrypt:ro \
+  -v /var/www/letsencrypt:/var/www/letsencrypt:ro \
+  docker.io/nginx nginx -t -c /etc/nginx-conf/nginx.conf
+
+# edit /etc/containers/systemd/nginx.container (Volume, Exec, ExecReload), then
+sudo systemctl daemon-reload
+sudo systemctl restart nginx
+sudo podman exec systemd-nginx nginx -T -c /etc/nginx-conf/nginx.conf | head -20
+sudo rm /etc/nginx/nginx.conf   # stale copy, do not edit
 ```
 
 `/static/` is proxied to the app (WhiteNoise, includes its own cache headers).

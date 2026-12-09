@@ -32,7 +32,7 @@ write_files:
         "ipv6_enabled": true,
         "dns_enabled": true
       }
-  - path: /etc/nginx/nginx.conf
+  - path: /etc/nginx-conf/nginx.conf
     owner: root:root
     permissions: "0644"
     content: |
@@ -47,7 +47,6 @@ write_files:
 
       http {
           access_log off;
-          resolver 10.88.0.1;  # !! DNS server for podman network
           sendfile            on;
           tcp_nopush          on;
           keepalive_timeout   65;
@@ -393,14 +392,16 @@ write_files:
       WantedBy=multi-user.target
 
       [Service]
+      ExecReload=/usr/bin/podman exec systemd-nginx /usr/sbin/nginx -t -c /etc/nginx-conf/nginx.conf
       ExecReload=/usr/bin/podman exec systemd-nginx /usr/sbin/nginx -s reload
       Restart=on-failure
 
       [Container]
       Image=docker.io/nginx
+      Exec=nginx -c /etc/nginx-conf/nginx.conf -g "daemon off;"
       AutoUpdate=registry
       Network=host
-      Volume=/etc/nginx/nginx.conf:/etc/nginx/nginx.conf:z,ro
+      Volume=/etc/nginx-conf:/etc/nginx-conf:z,ro
       Volume=/var/www/letsencrypt:/var/www/letsencrypt:z,ro
       Volume=/etc/letsencrypt:/etc/letsencrypt:z,ro
       Volume=/srv/containers/sbdgsite/media:/srv/containers/sbdgsite/media:z,ro
