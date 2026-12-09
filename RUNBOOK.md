@@ -147,6 +147,25 @@ sha256sum /etc/nginx-conf/nginx.conf
 sudo podman exec systemd-nginx sha256sum /etc/nginx-conf/nginx.conf
 ```
 
+### Post-quantum key exchange
+
+`ssl_ecdh_curve` starts with `X25519MLKEM768`, the hybrid Chrome/Edge 131+,
+Firefox 132+ and Safari 26+ send by default. It needs OpenSSL 3.5+; the nginx
+image ships it (`nginx -V` shows the running OpenSSL version). Certificates stay
+classical: Let's Encrypt targets ML-DSA / Merkle Tree Certificates in 2027.
+
+Verify the hybrid and the classical fallback:
+
+```sh
+openssl s_client -connect www.jaroel.nl:443 -servername www.jaroel.nl \
+  -groups X25519MLKEM768 </dev/null 2>&1 | grep -E 'Negotiated TLS1.3 group|New,'
+# expect: Negotiated TLS1.3 group: X25519MLKEM768
+
+openssl s_client -connect www.jaroel.nl:443 -servername www.jaroel.nl \
+  -groups X25519 </dev/null 2>&1 | grep 'Peer Temp Key'
+# expect: Peer Temp Key: X25519
+```
+
 ### Moving an existing host to the mounted directory
 
 One-time, on hosts provisioned before the directory mount:
