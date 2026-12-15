@@ -530,8 +530,7 @@ write_files:
       Network=umami.network
       # No AutoUpdate: major Postgres upgrades need a dump and restore.
       Environment=TZ=UTC
-      Environment=POSTGRES_DB=umami
-      Environment=POSTGRES_USER=umami
+      # Fresh init creates superuser postgres; pg-bootstrap-umami creates umami.
       EnvironmentFile=/etc/pg-db.env
       # Postgres 18 image PGDATA is /var/lib/postgresql/18/docker.
       Volume=/srv/containers/pg-db/data:/var/lib/postgresql:z
@@ -666,6 +665,37 @@ write_files:
 
       [Install]
       WantedBy=timers.target
+
+  - path: /usr/local/bin/pg-bootstrap-umami
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+
+      url=$(sed -n 's/^DATABASE_URL=//p' /etc/umami.env | head -n1)
+      case "$url" in
+        postgresql://umami:*@pg-db:5432/umami) ;;
+        *) echo "unexpected DATABASE_URL in /etc/umami.env" >&2; exit 1 ;;
+      esac
+
+      pw=${url#postgresql://umami:}
+      pw=${pw%@pg-db:5432/umami}
+      case "$pw" in
+        ""|*[!0-9a-fA-F]*) echo "umami DB password must be URL-safe hex" >&2; exit 1 ;;
+      esac
+
+      {
+        printf "DO \$\$ BEGIN\n"
+        printf "  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'umami') THEN\n"
+        printf "    CREATE ROLE umami LOGIN;\n"
+        printf "  END IF;\n"
+        printf "END \$\$;\n"
+        printf "ALTER ROLE umami LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\n" "$pw"
+        printf '%s\n' "SELECT 'CREATE DATABASE umami OWNER umami' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'umami')\gexec"
+      } | /usr/bin/podman exec -i pg-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 >/dev/null
+
+      echo "umami role/database ready"
 
   - path: /usr/local/bin/sbdg-backup
     owner: root:root
