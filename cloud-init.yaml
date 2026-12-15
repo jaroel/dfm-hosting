@@ -473,11 +473,12 @@ write_files:
       Image=docker.io/sbdgsite:latest
       Network=sbdg.network
       Network=umami.network
+      Network=pg-db.network
       # No AutoUpdate: deploys must migrate before restart (see RUNBOOK.md).
       Exec=
       PublishPort=127.0.0.1:3003:8000
       ReadOnly=true
-      Environment=SECRET_KEY=
+      EnvironmentFile=/etc/sbdgsite.env
       Volume=/srv/containers/sbdgsite/media:/app/src/media:z
       Volume=/srv/containers/sbdgsite/db:/app/src/db:z
 
@@ -708,6 +709,37 @@ write_files:
 
       echo "umami role/database ready"
 
+  - path: /usr/local/bin/pg-bootstrap-sbdg
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+
+      url=$(sed -n 's/^DATABASE_URL=//p' /etc/sbdgsite.env | head -n1)
+      case "$url" in
+        postgresql://sbdg:*@pg-db:5432/sbdg) ;;
+        *) echo "unexpected DATABASE_URL in /etc/sbdgsite.env" >&2; exit 1 ;;
+      esac
+
+      pw=${url#postgresql://sbdg:}
+      pw=${pw%@pg-db:5432/sbdg}
+      case "$pw" in
+        ""|*[!0-9a-fA-F]*) echo "sbdg DB password must be URL-safe hex" >&2; exit 1 ;;
+      esac
+
+      {
+        printf "DO \$\$ BEGIN\n"
+        printf "  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'sbdg') THEN\n"
+        printf "    CREATE ROLE sbdg LOGIN;\n"
+        printf "  END IF;\n"
+        printf "END \$\$;\n"
+        printf "ALTER ROLE sbdg LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\n" "$pw"
+        printf '%s\n' "SELECT 'CREATE DATABASE sbdg OWNER sbdg' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'sbdg')\gexec"
+      } | /usr/bin/podman exec -i pg-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 >/dev/null
+
+      echo "sbdg role/database ready"
+
   - path: /usr/local/bin/sbdg-backup
     owner: root:root
     permissions: "0755"
@@ -718,44 +750,29 @@ write_files:
       umask 077
       dir=/var/backups/sbdg
       date=$(date +%F)
-      db_tmp="$dir/.sbdg-db-$date.sqlite3"
+      db_tmp="$dir/.sbdg-db-$date.sql"
       db_tmp_gz="$db_tmp.gz"
-      db_final="$dir/sbdg-db-$date.sqlite3.gz"
+      db_final="$dir/sbdg-db-$date.sql.gz"
       media_tmp="$dir/.sbdg-media-$date.tar.gz"
       media_final="$dir/sbdg-media-$date.tar.gz"
       trap 'rm -f "$db_tmp" "$db_tmp_gz" "$media_tmp"' EXIT
 
       mkdir -p "$dir"
-      image=$(/usr/bin/podman images --format '{{.Repository}}:{{.Tag}}' | grep -m1 'sbdgsite:latest')
-
-      /usr/bin/podman run --rm --network none \
-        -e SBDG_BACKUP_TMP="/backup/.sbdg-db-$date.sqlite3" \
-        -v /srv/containers/sbdgsite/db:/data:z \
-        -v "$dir":/backup:z \
-        "$image" uv run python -c '
-      import os, sqlite3
-      src = sqlite3.connect("/data/db.sqlite3")
-      dst = sqlite3.connect(os.environ["SBDG_BACKUP_TMP"])
-      with dst:
-          src.backup(dst)
-      dst.close()
-      src.close()
-      '
-
+      /usr/bin/podman exec pg-db pg_dump -U sbdg -d sbdg > "$db_tmp"
       gzip -9 -c "$db_tmp" > "$db_tmp_gz"
       mv "$db_tmp_gz" "$db_final"
 
       tar -czf "$media_tmp" -C /srv/containers/sbdgsite media
       mv "$media_tmp" "$media_final"
 
-      find "$dir" -type f \( -name 'sbdg-db-*.sqlite3.gz' -o -name 'sbdg-media-*.tar.gz' \) -mtime +14 -delete
+      find "$dir" -type f \( -name 'sbdg-db-*.sql.gz' -o -name 'sbdg-db-*.sqlite3.gz' -o -name 'sbdg-media-*.tar.gz' \) -mtime +14 -delete
 
   - path: /etc/systemd/system/sbdg-backup.service
     owner: root:root
     permissions: "0755"
     content: |
       [Unit]
-      Description=Backup SBDG SQLite database and media
+      Description=Backup SBDG PostgreSQL database and media
 
       [Service]
       Type=oneshot
