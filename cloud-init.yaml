@@ -415,6 +415,7 @@ write_files:
       [Container]
       Image=docker.io/dfmsite:latest
       AutoUpdate=local
+      Network=umami.network
       Exec=
       PublishPort=127.0.0.1:3001:3000
       ReadOnly=true
