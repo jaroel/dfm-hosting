@@ -134,6 +134,12 @@ write_files:
             }
           }
 
+          upstream umami {
+            server 127.0.0.1:3004;
+            keepalive 16;
+            keepalive_timeout 15s;
+          }
+
           upstream dfmsite {
               server 127.0.0.1:3001;
               keepalive 16;
@@ -176,6 +182,8 @@ write_files:
               proxy_set_header Host $host;
               proxy_set_header X-Real-IP $remote_addr;
             }
+
+            include /etc/nginx-conf/umami-locations.conf;
           }
 
 
@@ -220,6 +228,8 @@ write_files:
                   proxy_set_header Host $host;
                   proxy_set_header X-Real-IP $remote_addr;
               }
+
+              include /etc/nginx-conf/umami-locations.conf;
           }
 
           upstream sbdgsite {
@@ -277,7 +287,116 @@ write_files:
             location /media/ {
               return 404;
             }
+
+            include /etc/nginx-conf/umami-locations.conf;
           }
+
+          server {
+            listen 80;
+            listen [::]:80;
+            server_name umami.jaroel.nl;
+            location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+            location / { return 301 https://umami.jaroel.nl$request_uri; }
+          }
+
+          server {
+            listen 443 ssl;
+            listen [::]:443 ssl;
+            listen 443 quic;
+            listen [::]:443 quic;
+            http2 on;
+            http3 on;
+            add_header Alt-Svc 'h3=":443"; ma=86400' always;
+            add_header Strict-Transport-Security "max-age=63072000" always;
+            server_name umami.jaroel.nl;
+            ssl_certificate /etc/letsencrypt/live/umami.jaroel.nl/fullchain.pem;
+            ssl_certificate_key /etc/letsencrypt/live/umami.jaroel.nl/privkey.pem;
+
+            location / {
+              proxy_pass http://umami;
+              proxy_http_version 1.1;
+              proxy_set_header Connection "";
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $remote_addr;
+              proxy_set_header X-Forwarded-Proto $scheme;
+              # MCP uses Streamable HTTP; do not buffer streaming responses.
+              proxy_buffering off;
+              proxy_read_timeout 1h;
+            }
+          }
+      }
+
+  - path: /etc/nginx-conf/umami-locations.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # First-party Umami tracking endpoints. Included inside each public site's
+      # TLS server block. Opaque public prefix; never expose the dashboard.
+      location = /p/25a9dba42e0f/t.js {
+        proxy_pass http://umami/script.js;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host umami.jaroel.nl;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache off;
+      }
+
+      location = /p/25a9dba42e0f/api/send {
+        proxy_pass http://umami/api/send;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host umami.jaroel.nl;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache off;
+      }
+
+      location = /p/25a9dba42e0f/r.js {
+        proxy_pass http://umami/recorder.js;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host umami.jaroel.nl;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache off;
+      }
+
+      location = /p/25a9dba42e0f/api/record {
+        proxy_pass http://umami/api/record;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host umami.jaroel.nl;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache off;
+      }
+
+      location ~ ^/p/25a9dba42e0f/api/websites/[0-9a-fA-F-]+/recorder$ {
+        rewrite ^/p/25a9dba42e0f/(.*)$ /$1 break;
+        proxy_pass http://umami;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host umami.jaroel.nl;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache off;
       }
 
   - path: /etc/containers/systemd/dfmsite.container
@@ -379,6 +498,69 @@ write_files:
       ReadOnly=true
       Volume=/srv/containers/sbdgredis/data:/data:z
 
+  - path: /etc/containers/systemd/umami.network
+    owner: root:root
+    permissions: "0755"
+    content: |
+      [Unit]
+      Description=Umami network
+
+      [Network]
+      NetworkName=umami
+
+  - path: /etc/containers/systemd/pg-db.container
+    owner: root:root
+    permissions: "0755"
+    content: |
+      [Unit]
+      Description=PostgreSQL
+
+      [Install]
+      WantedBy=multi-user.target
+
+      [Service]
+      Restart=on-failure
+
+      [Container]
+      Image=docker.io/postgres:18-alpine
+      ContainerName=pg-db
+      Network=umami.network
+      # No AutoUpdate: major Postgres upgrades need a dump and restore.
+      Environment=TZ=UTC
+      Environment=POSTGRES_DB=umami
+      Environment=POSTGRES_USER=umami
+      EnvironmentFile=/etc/pg-db.env
+      # Postgres 18 image PGDATA is /var/lib/postgresql/18/docker.
+      Volume=/srv/containers/pg-db/data:/var/lib/postgresql:z
+
+  - path: /etc/containers/systemd/umami.container
+    owner: root:root
+    permissions: "0755"
+    content: |
+      [Unit]
+      Description=Umami Analytics
+      Requires=pg-db.service
+      After=pg-db.service
+
+      [Install]
+      WantedBy=multi-user.target
+
+      [Service]
+      Restart=on-failure
+
+      [Container]
+      Image=ghcr.io/umami-software/umami:3.5.1
+      ContainerName=umami
+      Network=umami.network
+      # No AutoUpdate: migrations run on start; upgrades need a dump first.
+      PublishPort=127.0.0.1:3004:3000
+      EnvironmentFile=/etc/umami.env
+      Environment=CLIENT_IP_HEADER=X-Real-IP
+      Environment=DISABLE_TELEMETRY=1
+      Environment=DISABLE_UPDATES=1
+      Environment=MCP_ENABLED=1
+      Environment=ENABLE_TEST_CONSOLE=1
+
   - path: /etc/containers/systemd/nginx.container
     owner: root:root
     permissions: "0755"
@@ -434,10 +616,59 @@ write_files:
         -v /etc/letsencrypt:/etc/letsencrypt:z \
         -v /var/www/letsencrypt:/var/www/letsencrypt:z \
         certbot/certbot renew
+
+  - path: /usr/local/bin/umami-backup
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+
+      umask 077
+      dir=/var/backups/umami
+      target="$dir/umami-$(date +%F).sql.gz"
+      tmp="$dir/.umami-$(date +%F).sql.$$"
+      trap 'rm -f "$tmp" "$tmp.gz"' EXIT
+
+      mkdir -p "$dir"
+      /usr/bin/podman exec pg-db pg_dump -U umami -d umami > "$tmp"
+      gzip -9 -c "$tmp" > "$tmp.gz"
+      mv "$tmp.gz" "$target"
+
+      find "$dir" -type f -name 'umami-*.sql.gz' -mtime +14 -delete
+
+  - path: /etc/systemd/system/umami-backup.service
+    owner: root:root
+    permissions: "0755"
+    content: |
+      [Unit]
+      Description=Backup Umami PostgreSQL
+      Requires=pg-db.service
+      After=pg-db.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/umami-backup
+
+  - path: /etc/systemd/system/umami-backup.timer
+    owner: root:root
+    permissions: "0755"
+    content: |
+      [Unit]
+      Description=Daily Umami backup
+
+      [Timer]
+      OnCalendar=daily
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
 runcmd:
   - mkdir -p /etc/letsencrypt/{live,archive} -p /var/lib/letsencrypt -p /var/www/letsencrypt/.well-known/acme-challenge
   - mkdir -p /srv/containers/sbdgsite/{media,db}
   - mkdir -p /srv/containers/sbdgredis/data/
+  - mkdir -p /srv/containers/pg-db/data
+  - install -d -m 0700 /var/backups/umami
   - systemctl daemon-reload
   - systemctl enable nginx.service dfmsite.service jaroelsite.service sbdgsite.service
   - systemctl restart nginx.service
