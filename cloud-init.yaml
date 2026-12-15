@@ -666,12 +666,80 @@ write_files:
 
       [Install]
       WantedBy=timers.target
+
+  - path: /usr/local/bin/sbdg-backup
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+
+      umask 077
+      dir=/var/backups/sbdg
+      date=$(date +%F)
+      db_tmp="$dir/.sbdg-db-$date.sqlite3"
+      db_tmp_gz="$db_tmp.gz"
+      db_final="$dir/sbdg-db-$date.sqlite3.gz"
+      media_tmp="$dir/.sbdg-media-$date.tar.gz"
+      media_final="$dir/sbdg-media-$date.tar.gz"
+      trap 'rm -f "$db_tmp" "$db_tmp_gz" "$media_tmp"' EXIT
+
+      mkdir -p "$dir"
+      image=$(/usr/bin/podman images --format '{{.Repository}}:{{.Tag}}' | grep -m1 'sbdgsite:latest')
+
+      /usr/bin/podman run --rm --network none \
+        -e SBDG_BACKUP_TMP="/backup/.sbdg-db-$date.sqlite3" \
+        -v /srv/containers/sbdgsite/db:/data:z \
+        -v "$dir":/backup:z \
+        "$image" uv run python -c '
+      import os, sqlite3
+      src = sqlite3.connect("/data/db.sqlite3")
+      dst = sqlite3.connect(os.environ["SBDG_BACKUP_TMP"])
+      with dst:
+          src.backup(dst)
+      dst.close()
+      src.close()
+      '
+
+      gzip -9 -c "$db_tmp" > "$db_tmp_gz"
+      mv "$db_tmp_gz" "$db_final"
+
+      tar -czf "$media_tmp" -C /srv/containers/sbdgsite media
+      mv "$media_tmp" "$media_final"
+
+      find "$dir" -type f \( -name 'sbdg-db-*.sqlite3.gz' -o -name 'sbdg-media-*.tar.gz' \) -mtime +14 -delete
+
+  - path: /etc/systemd/system/sbdg-backup.service
+    owner: root:root
+    permissions: "0755"
+    content: |
+      [Unit]
+      Description=Backup SBDG SQLite database and media
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/sbdg-backup
+
+  - path: /etc/systemd/system/sbdg-backup.timer
+    owner: root:root
+    permissions: "0755"
+    content: |
+      [Unit]
+      Description=Daily SBDG backup
+
+      [Timer]
+      OnCalendar=daily
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
 runcmd:
   - mkdir -p /etc/letsencrypt/{live,archive} -p /var/lib/letsencrypt -p /var/www/letsencrypt/.well-known/acme-challenge
   - mkdir -p /srv/containers/sbdgsite/{media,db}
   - mkdir -p /srv/containers/sbdgredis/data/
   - mkdir -p /srv/containers/pg-db/data
   - install -d -m 0700 /var/backups/umami
+  - install -d -m 0700 /var/backups/sbdg
   - systemctl daemon-reload
   - systemctl enable nginx.service dfmsite.service jaroelsite.service sbdgsite.service
   - systemctl restart nginx.service
