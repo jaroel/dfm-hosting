@@ -443,24 +443,12 @@ write_files:
       PublishPort=127.0.0.1:3002:3000
       Environment=ORIGIN=https://www.jaroel.nl/
 
-  - path: /etc/containers/systemd/sbdg.network
-    owner: root:root
-    permissions: "0755"
-    content: |
-      [Unit]
-      Description=SBDG network
-
-      [Network]
-      NetworkName=sbdg
-
   - path: /etc/containers/systemd/sbdgsite.container
     owner: root:root
     permissions: "0755"
     content: |
       [Unit]
       Description=SBDG - Website
-      Requires=sbdgredis.service
-      After=sbdgredis.service
 
       [Install]
       WantedBy=multi-user.target
@@ -471,7 +459,6 @@ write_files:
 
       [Container]
       Image=docker.io/sbdgsite:latest
-      Network=sbdg.network
       Network=umami.network
       Network=pg-db.network
       # No AutoUpdate: deploys must migrate before restart (see RUNBOOK.md).
@@ -481,26 +468,6 @@ write_files:
       EnvironmentFile=/etc/sbdgsite.env
       Volume=/srv/containers/sbdgsite/media:/app/src/media:z
       Volume=/srv/containers/sbdgsite/db:/app/src/db:z
-
-  - path: /etc/containers/systemd/sbdgredis.container
-    owner: root:root
-    permissions: "0755"
-    content: |
-      [Unit]
-      Description=SBDG - Redis
-
-      [Install]
-      WantedBy=multi-user.target
-
-      [Service]
-      Restart=on-failure
-
-      [Container]
-      Image=docker.io/redis:8
-      Network=sbdg.network
-      AutoUpdate=registry
-      ReadOnly=true
-      Volume=/srv/containers/sbdgredis/data:/data:z
 
   - path: /etc/containers/systemd/umami.network
     owner: root:root
@@ -794,7 +761,6 @@ write_files:
 runcmd:
   - mkdir -p /etc/letsencrypt/{live,archive} -p /var/lib/letsencrypt -p /var/www/letsencrypt/.well-known/acme-challenge
   - mkdir -p /srv/containers/sbdgsite/{media,db}
-  - mkdir -p /srv/containers/sbdgredis/data/
   - mkdir -p /srv/containers/pg-db/data
   - install -d -m 0700 /var/backups/umami
   - install -d -m 0700 /var/backups/sbdg
