@@ -574,10 +574,11 @@ write_files:
     permissions: "0755"
     content: |
       [Unit]
-      Description=Daily certbot renewal
+      Description=Run Certbot renewal script
 
       [Timer]
       OnCalendar=daily
+      RandomizedDelaySec=1h
       Persistent=true
 
       [Install]
@@ -588,15 +589,14 @@ write_files:
     permissions: "0755"
     content: |
       [Unit]
-      Description=Renew SSL certificates
+      Description=Renew SSL certificates with Certbot
+
+      [Install]
+      WantedBy=multi-user.target
 
       [Service]
       Type=oneshot
-      ExecStart=/usr/bin/podman run --rm \
-        --name certbot \
-        -v /etc/letsencrypt:/etc/letsencrypt:z \
-        -v /var/www/letsencrypt:/var/www/letsencrypt:z \
-        certbot/certbot renew
+      ExecStart=/usr/bin/podman run --rm --name certbot -v "/etc/letsencrypt:/etc/letsencrypt:z" -v "/var/lib/letsencrypt:/var/lib/letsencrypt:z" -v "/var/www/letsencrypt:/var/www/letsencrypt:z" certbot/certbot renew
 
   - path: /usr/local/bin/umami-backup
     owner: root:root
