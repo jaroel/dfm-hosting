@@ -511,6 +511,16 @@ write_files:
       [Network]
       NetworkName=umami
 
+  - path: /etc/containers/systemd/pg-db.network
+    owner: root:root
+    permissions: "0755"
+    content: |
+      [Unit]
+      Description=PostgreSQL network
+
+      [Network]
+      NetworkName=pg-db
+
   - path: /etc/containers/systemd/pg-db.container
     owner: root:root
     permissions: "0755"
@@ -527,7 +537,7 @@ write_files:
       [Container]
       Image=docker.io/postgres:18-alpine
       ContainerName=pg-db
-      Network=umami.network
+      Network=pg-db.network
       # No AutoUpdate: major Postgres upgrades need a dump and restore.
       Environment=TZ=UTC
       # Fresh init creates superuser postgres; pg-bootstrap-umami creates umami.
@@ -554,6 +564,7 @@ write_files:
       Image=ghcr.io/umami-software/umami:3.5.1
       ContainerName=umami
       Network=umami.network
+      Network=pg-db.network
       # No AutoUpdate: migrations run on start; upgrades need a dump first.
       PublishPort=127.0.0.1:3004:3000
       EnvironmentFile=/etc/umami.env

@@ -61,7 +61,14 @@ Pending:
 
 ## Service layout
 
-- Podman network: `umami`.
+- Podman networks:
+  - `pg-db.network` (NetworkName `pg-db`): `pg-db` + `umami`; add `sbdgsite`
+    only when SBDG moves to PostgreSQL.
+  - `umami.network` (NetworkName `umami`): `umami` + `jaroelsite` + `dfmsite` +
+    `sbdgsite` for collector HTTP over `http://umami:3000`.
+  - `sbdg.network`: `sbdgsite` + `sbdgredis` only.
+  - Jaroel and DinxperFM must never join `pg-db.network`; `pg-db` has no
+    published host port.
 - `pg-db`: PostgreSQL 18, internal only, volume `/srv/containers/pg-db/data`
   mounted at `/var/lib/postgresql` (PostgreSQL 18 image layout). Named
   generically so the SBDG site (`www.sbdg.eu`) can move onto the same instance
