@@ -436,6 +436,7 @@ write_files:
       [Container]
       Image=docker.io/jaroelsite:latest
       AutoUpdate=local
+      Network=umami.network
       Exec=
       ReadOnly=true
       PublishPort=127.0.0.1:3002:3000
